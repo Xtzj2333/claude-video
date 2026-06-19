@@ -221,36 +221,59 @@ def _status() -> dict:
     }
 
 
-def cmd_check() -> int:
+def cmd_check(require_whisper: bool = False) -> int:
     """Silent-on-success preflight.
 
-    Exit 0 with no output when ready. On failure, print one actionable line
-    to stderr and return:
-      2 → binaries missing
-      3 → API key missing
-      4 → both missing
+    The Whisper API key is OPTIONAL: native captions cover the common case, so
+    "deps present, no key" is a ready state for ordinary `/watch` use. The key
+    is only a hard requirement when the caller explicitly needs Whisper (a
+    caption-less video) — pass ``--require-whisper`` (or set
+    ``WATCH_REQUIRE_WHISPER=1``) for that.
+
+    Exit codes:
+      0 → ready. Silent when fully ready; if deps are present but no key and
+          Whisper was not required, exits 0 after printing one warning line to
+          stderr (not a blocker).
+      2 → binaries missing.
+      3 → Whisper required but no API key (only when require_whisper).
+      4 → binaries missing AND Whisper required but no key.
     """
     s = _status()
-    if s["status"] == "ready":
-        return 0
-
-    parts = []
-    if s["missing_binaries"]:
-        parts.append(f"missing binaries: {', '.join(s['missing_binaries'])}")
-    if not s["has_api_key"]:
-        parts.append("no Whisper API key (GROQ_API_KEY or OPENAI_API_KEY)")
     installer = Path(__file__).resolve()
+
+    # Binaries are always mandatory.
+    if s["missing_binaries"]:
+        parts = [f"missing binaries: {', '.join(s['missing_binaries'])}"]
+        if require_whisper and not s["has_api_key"]:
+            parts.append("no Whisper API key (GROQ_API_KEY or OPENAI_API_KEY)")
+        sys.stderr.write(
+            f"[watch] setup incomplete ({'; '.join(parts)}). "
+            f"Run: python3 {installer}\n"
+        )
+        sys.stderr.flush()
+        return 4 if (require_whisper and not s["has_api_key"]) else 2
+
+    # Binaries present below this point.
+    if s["has_api_key"]:
+        return 0  # fully ready — stay silent
+
+    # Deps present, no Whisper key.
+    if require_whisper:
+        sys.stderr.write(
+            "[watch] Whisper required but no API key (GROQ_API_KEY or OPENAI_API_KEY). "
+            f"Run: python3 {installer}\n"
+        )
+        sys.stderr.flush()
+        return 3
+
+    # Common path: captioned videos work fine without a key. Warn, but succeed.
     sys.stderr.write(
-        f"[watch] setup incomplete ({'; '.join(parts)}). "
-        f"Run: python3 {installer}\n"
+        "[watch] ready (no Whisper API key — captioned videos work; "
+        "caption-less videos will be frames-only). Add a key any time with: "
+        f"python3 {installer}\n"
     )
     sys.stderr.flush()
-
-    if s["missing_binaries"] and not s["has_api_key"]:
-        return 4
-    if s["missing_binaries"]:
-        return 2
-    return 3
+    return 0
 
 
 def cmd_json() -> int:
@@ -302,21 +325,29 @@ def cmd_install() -> int:
         return 0
 
     print("")
-    print("[setup] one step left: add a Whisper API key.")
+    print("[setup] deps ready — /watch works now for captioned videos.")
     print("")
+    print("  Optional: add a Whisper API key only if you need caption-less videos.")
     print(f"  Edit {CONFIG_FILE} and set either:")
     print("    GROQ_API_KEY=...    (preferred — cheaper, faster; get one at console.groq.com/keys)")
     print("    OPENAI_API_KEY=...  (fallback; get one at platform.openai.com/api-keys)")
     print("")
     print("  Without a key, /watch still works but videos without captions come back frames-only.")
-    return 3
+    return 0
+
+
+def _wants_whisper(argv: list[str]) -> bool:
+    """True if the caller explicitly requires the Whisper key for this check."""
+    if os.environ.get("WATCH_REQUIRE_WHISPER", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    return any(a in ("--require-whisper", "--whisper") for a in argv)
 
 
 def main() -> int:
     if len(sys.argv) > 1:
         arg = sys.argv[1]
         if arg == "--check":
-            return cmd_check()
+            return cmd_check(require_whisper=_wants_whisper(sys.argv[2:]))
         if arg == "--json":
             return cmd_json()
     return cmd_install()

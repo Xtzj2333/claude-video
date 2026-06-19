@@ -18,21 +18,23 @@ You don't have a video input; this skill gives you one. A Python script download
 
 **Python interpreter:** every `python3 ...` command in this skill is for macOS/Linux. On **Windows**, substitute `python` — the `python3` command on Windows is the Microsoft Store stub and will not run the script.
 
-Before every `/watch` run, verify that dependencies and an API key are in place:
+Before every `/watch` run, verify that dependencies are in place. **The Whisper API key is optional** — native captions cover the common case, so a missing key is *not* a blocker for ordinary playback:
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/scripts/setup.py" --check
 ```
 
-This is a <100ms lookup. On exit 0, the script emits **nothing** — proceed to Step 1 without comment. **Do NOT announce "setup is complete" to the user** — they don't need a status message on every turn. The only acceptable user-visible output from Step 0 is when remediation is required.
+This is a <100ms lookup. On exit 0, proceed to Step 1 without comment. **Do NOT announce "setup is complete" to the user** — they don't need a status message on every turn. Note: when binaries are present but no Whisper key is configured, `--check` still exits **0** and prints a single non-blocking note to stderr ("ready … captioned videos work …") — treat this as success and do **not** surface it to the user. The only Step-0 output worth acting on is a non-zero exit.
 
 On non-zero exit, follow the table:
 
 | Exit | Meaning | Action |
 |------|---------|--------|
 | `2` | Missing binaries (`ffmpeg` / `ffprobe` / `yt-dlp`) | Run installer |
-| `3` | No Whisper API key | Run installer to scaffold `.env`, then ask user for a key |
-| `4` | Both missing | Run installer, then ask for a key |
+| `3` | Whisper was explicitly required but no API key (only when `--require-whisper` is passed) | Run installer to scaffold `.env`, then ask user for a key |
+| `4` | Binaries missing **and** Whisper required but no key | Run installer, then ask for a key |
+
+Exit `3`/`4` only occur when you pass `--require-whisper` (or set `WATCH_REQUIRE_WHISPER=1`) — do that **only** when you already know the target needs Whisper (a caption-less video). A bare `--check` treats the key as optional and never returns `3`/`4`.
 
 The installer is idempotent — safe to re-run:
 
@@ -40,7 +42,7 @@ The installer is idempotent — safe to re-run:
 python3 "${CLAUDE_SKILL_DIR}/scripts/setup.py"
 ```
 
-On macOS with Homebrew, it auto-installs `ffmpeg` and `yt-dlp`. On Linux/Windows, it prints the exact install commands for the user to run. It scaffolds `~/.config/watch/.env` with commented placeholders at `0600` perms, and writes `SETUP_COMPLETE=true` once deps + a key are in place so the next session knows this user has already been through the wizard.
+On macOS with Homebrew, it auto-installs `ffmpeg` and `yt-dlp`. On Linux/Windows, it prints the exact install commands for the user to run. It scaffolds `~/.config/watch/.env` with commented placeholders at `0600` perms, and writes `SETUP_COMPLETE=true` once a setup run has fully succeeded (deps present; a key is optional) so the next session knows this user has already been through the wizard.
 
 **If an API key is still missing after install:** use `AskUserQuestion` to ask the user whether they have a Groq API key (preferred — cheaper, faster) or an OpenAI key. Then write it into `~/.config/watch/.env` — set the matching `GROQ_API_KEY=...` or `OPENAI_API_KEY=...` line. If they don't want to set up Whisper, proceed with `--no-whisper` and tell them videos without native captions will come back frames-only.
 
